@@ -1,1 +1,134 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>وقّف وسقسي</title>
+<style>
+:root{color-scheme:light;--bg:#f3f6f5;--card:#fff;--ink:#14312c;--line:#c9d6d2;--accent:#0f6b57;--on:#fff;--me:#dcefe8}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1c19;--card:#172824;--ink:#e6f1ed;--line:#2e4740;--accent:#5fd0ae;--on:#08231c;--me:#21463b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.7 "Noto Naskh Arabic",system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:0 12px 24px}
+h1{font-size:1.2rem;margin:10px 0}
+#top{position:sticky;top:0;background:var(--bg);z-index:2;padding:6px 0}
+#frame{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}
+#frame iframe{width:100%;height:100%;border:0}
+input,select,textarea,button{font:inherit;color:inherit;width:100%;padding:10px;margin:5px 0;background:var(--card);border:1px solid var(--line);border-radius:8px}
+button{background:var(--accent);color:var(--on);border:0;font-weight:700}
+button:disabled{opacity:.5}
+.msg{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.me{background:var(--me)}
+</style>
+</head>
+<body>
+<main>
+<h1>وقّف وسقسي</h1>
 
+<details id="settings" open>
+<summary>الإعدادات</summary>
+<input id="key" type="password" dir="ltr" placeholder="مفتاح Gemini API">
+<input id="url" type="url" dir="ltr" placeholder="رابط فيديو يوتيوب">
+<input id="model" dir="ltr" value="gemini-3.8-flash" aria-label="اسم الموديل">
+<button id="load">حمّل الفيديو</button>
+</details>
+
+<div id="top"><div id="frame"><div id="player"></div></div></div>
+
+<select id="span" aria-label="القطعة اللي تتبعث">
+<option value="60">ابعث آخر دقيقة</option>
+<option value="180" selected>ابعث آخر 3 دقايق</option>
+<option value="420">ابعث آخر 7 دقايق</option>
+</select>
+<textarea id="q" rows="3" placeholder="اكتب سؤالك هنا"></textarea>
+<button id="ask">وقّف وسقسي</button>
+<div id="chat" aria-live="polite"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let player, videoId, apiReady = false, history = [];
+
+function save(k, v){ try{ localStorage.setItem(k, v) }catch(e){} }
+function read(k){ try{ return localStorage.getItem(k) }catch(e){ return null } }
+['key','url','model'].forEach(k => { const v = read(k); if (v) $(k).value = v; });
+
+function add(text, mine){
+  const d = document.createElement('div');
+  d.className = 'msg' + (mine ? ' me' : '');
+  d.dir = 'auto';
+  d.textContent = text;
+  $('chat').prepend(d);
+  return d;
+}
+
+function getId(link){
+  const m = link.match(/(?:v=|youtu\.be\/|live\/|shorts\/|embed\/)([\w-]{11})/);
+  return m ? m[1] : null;
+}
+
+window.onYouTubeIframeAPIReady = () => { apiReady = true; };
+
+$('load').onclick = () => {
+  const id = getId($('url').value.trim());
+  if (!id) return add('الرابط ما هوش صحيح. انسخو من زر «مشاركة» في يوتيوب.');
+  if (!apiReady) return add('يوتيوب مازال يتحمّل، عاود بعد لحظة.');
+  ['key','url','model'].forEach(k => save(k, $(k).value.trim()));
+  if (id !== videoId) history = [];
+  videoId = id;
+  const start = Number(read('t-' + id)) || 0;
+  if (player) player.loadVideoById(id, start);
+  else player = new YT.Player('player', {videoId: id, playerVars: {playsinline: 1, start: Math.floor(start)}});
+  $('settings').open = false;
+};
+
+setInterval(() => {
+  if (videoId && player && player.getPlayerState && player.getPlayerState() === 1)
+    save('t-' + videoId, player.getCurrentTime());
+}, 5000);
+
+const clock = s => [s/3600, s%3600/60, s%60].map(n => String(Math.floor(n)).padStart(2,'0')).join(':');
+
+$('ask').onclick = async () => {
+  const key = $('key').value.trim(), q = $('q').value.trim();
+  if (!key) return add('حط المفتاح في الإعدادات.');
+  if (!videoId || !player.getCurrentTime) return add('حمّل الفيديو أولاً.');
+  if (!q) return add('اكتب سؤالك.');
+  player.pauseVideo();
+  const t = Math.floor(player.getCurrentTime());
+  const end = Math.max(t, 30), start = Math.max(0, end - Number($('span').value));
+  add(q + '\n(' + clock(t) + ')', true);
+  const wait = add('راني نشوف في القطعة…');
+  $('ask').disabled = true;
+  const past = history.slice(-3).map(h => 'سؤال: ' + h.q + '\nجواب: ' + h.a).join('\n');
+  const prompt = 'أنت أستاذ فيزياء يعاون تلميذ بكالوريا جزائري. هذه قطعة من درس بالفيديو، والتلميذ وقّفه عند ' + clock(t) +
+    '. جاوب على سؤاله بالاعتماد على ما قاله الأستاذ وما كتبه على السبورة، بلغة بسيطة (العربية أو الدارجة حسب سؤاله). ' +
+    'اكتب المعادلات برموز عادية بدون LaTeX وبدون Markdown. إذا كان الجواب غير موجود في القطعة قل ذلك بوضوح ثم اشرح من معرفتك. إذا رأيت خطأ عند الأستاذ نبّه إليه.\n' +
+    (past ? 'الأسئلة السابقة:\n' + past + '\n' : '') + 'السؤال: ' + q;
+  try{
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent($('model').value.trim()) + ':generateContent', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
+      body: JSON.stringify({contents: [{role: 'user', parts: [
+        {file_data: {file_uri: 'https://www.youtube.com/watch?v=' + videoId},
+         video_metadata: {start_offset: start + 's', end_offset: end + 's'}},
+        {text: prompt}
+      ]}]})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(res.status + ': ' + (data.error && data.error.message || ''));
+    const a = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
+    if (!a) throw new Error('جواب فارغ، عاود جرّب.');
+    wait.textContent = a;
+    history.push({q, a});
+    $('q').value = '';
+  }catch(e){
+    wait.textContent = (e.message.startsWith('429') ? 'خلصت الحصة المجانية مؤقتاً. استنى وعاود.' : 'ما خدمتش. صوّر هذه الرسالة وابعتها.') + '\n' + e.message;
+  }
+  $('ask').disabled = false;
+};
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
